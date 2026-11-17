@@ -31,15 +31,18 @@ pub enum PickerKind {
     TrustHost,
 }
 
-/// One radio row in a picker: the tier headline and the YAML the user
-/// would be persisting.
+/// One radio row in a picker: the tier name, a human-readable
+/// description of what it matches, and the YAML the user would be
+/// persisting.
 ///
-/// `preview` is a plain string destined for a plain text widget. It
-/// is built from argv-derived data, and the one thing it must never
-/// become is markup.
+/// `title` is short enough for a radio button's single-line title.
+/// `detail` and `preview` are argv-derived and can be arbitrarily
+/// long, so they belong in wrapping plain-text widgets, and must
+/// never become markup.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickerRow {
     pub title: String,
+    pub detail: String,
     pub preview: String,
 }
 
@@ -49,7 +52,8 @@ pub fn rule_picker_rows(suggestions: &[RuleSuggestion]) -> Vec<PickerRow> {
     suggestions
         .iter()
         .map(|s| PickerRow {
-            title: format!("{}  —  {}", s.tier.as_str(), s.label),
+            title: s.tier.as_str().to_string(),
+            detail: s.label.clone(),
             preview: rules::render_rule_when_yaml(&s.rule),
         })
         .collect()
@@ -60,7 +64,8 @@ pub fn host_picker_rows(suggestions: &[HostSuggestion]) -> Vec<PickerRow> {
     suggestions
         .iter()
         .map(|s| PickerRow {
-            title: format!("{}  —  {}", s.tier.as_str(), s.label),
+            title: s.tier.as_str().to_string(),
+            detail: s.label.clone(),
             preview: format!("pattern: \"{}\"", s.entry.pattern),
         })
         .collect()

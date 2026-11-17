@@ -50,8 +50,8 @@ fn picker_rows_show_the_tier_and_the_yaml_that_will_be_written() {
     }];
     let rows = rule_picker_rows(&suggestions);
     assert_eq!(rows.len(), 1);
-    assert!(rows[0].title.contains("exact"));
-    assert!(rows[0].title.contains("GET https://a.example/x"));
+    assert_eq!(rows[0].title, "exact");
+    assert_eq!(rows[0].detail, "GET https://a.example/x");
     assert!(
         rows[0].preview.starts_with("when:"),
         "preview must be the when-block YAML: {}",
@@ -75,7 +75,8 @@ fn host_picker_rows_show_the_pattern_being_trusted() {
         },
     }];
     let rows = host_picker_rows(&suggestions);
-    assert!(rows[0].title.contains("wildcard"));
+    assert_eq!(rows[0].title, "wildcard");
+    assert_eq!(rows[0].detail, "*.example");
     assert!(
         rows[0].preview.contains("*.example"),
         "the pattern being written must be visible: {}",

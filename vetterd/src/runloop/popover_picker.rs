@@ -30,7 +30,8 @@ use objc2_app_kit::{
     NSUserInterfaceLayoutOrientation, NSView,
 };
 use objc2_foundation::{
-    ns_string, MainThreadMarker, NSArray, NSObject, NSObjectProtocol, NSSize, NSString,
+    ns_string, MainThreadMarker, NSArray, NSEdgeInsets, NSObject, NSObjectProtocol, NSSize,
+    NSString,
 };
 
 use vetter_core::known_hosts::KnownHostEntry;
@@ -38,7 +39,8 @@ use vetter_core::matcher::{Rule, Scope};
 use vetter_core::suggest::{HostSuggestion, RuleSuggestion};
 use vetter_core::wire::WireScope;
 
-use crate::cards::rules::{render_rule_when_yaml, DurationChoice};
+use crate::cards::picker::{host_picker_rows, rule_picker_rows, PickerRow};
+use crate::cards::rules::DurationChoice;
 use crate::suggestions;
 use crate::Context;
 
@@ -52,6 +54,14 @@ const ACCESSORY_WIDTH: f64 = 460.0;
 /// tier doesn't render as an awkward 22pt strip. Anything taller
 /// than this is driven by `fittingSize()`.
 const ACCESSORY_MIN_HEIGHT: f64 = 60.0;
+/// Left inset that lines a row's description and preview up with
+/// the radio's title text rather than its indicator.
+const ROW_TEXT_INDENT: f64 = 22.0;
+/// Vertical gap between the radio and its text block, and between
+/// the description and the preview inside that block.
+const ROW_SPACING: f64 = 6.0;
+/// Vertical gap between consecutive picker rows.
+const ROW_GAP: f64 = 20.0;
 
 define_class!(
     /// Shared target for every radio inside a single picker accessory.
@@ -383,16 +393,7 @@ fn build_radio_stack_for_rules(
     Vec<Retained<NSButton>>,
     Retained<RadioGroupController>,
 ) {
-    let rows: Vec<(String, String)> = suggestions
-        .iter()
-        .map(|s| {
-            (
-                format!("{}  —  {}", s.tier.as_str(), s.label),
-                render_rule_when_yaml(&s.rule),
-            )
-        })
-        .collect();
-    build_picker_stack(&rows, mtm)
+    build_picker_stack(&rule_picker_rows(suggestions), mtm)
 }
 
 fn build_radio_stack_for_hosts(
@@ -403,24 +404,16 @@ fn build_radio_stack_for_hosts(
     Vec<Retained<NSButton>>,
     Retained<RadioGroupController>,
 ) {
-    let rows: Vec<(String, String)> = suggestions
-        .iter()
-        .map(|s| {
-            (
-                format!("{}  —  {}", s.tier.as_str(), s.label),
-                format!("pattern: \"{}\"", s.entry.pattern),
-            )
-        })
-        .collect();
-    build_picker_stack(&rows, mtm)
+    build_picker_stack(&host_picker_rows(suggestions), mtm)
 }
 
 /// Build the accessory stack shared by both pickers.
 ///
-/// Each input pair is `(radio title, monospaced preview body)`.
-/// Layout per row: a `buttonWithTitle:`-built radio sitting above
-/// a `wrappingLabelWithString`-built multi-line label that
-/// respects embedded newlines and wraps at `ACCESSORY_WIDTH`.
+/// Layout per row: a short-titled radio sitting above a wrapping
+/// description of what the tier matches, then a monospaced
+/// `wrappingLabelWithString` preview that respects embedded newlines
+/// and wraps at `ACCESSORY_WIDTH`. Only the radio title is
+/// single-line, so nothing long goes in it.
 ///
 /// Critical layout choices — the prior version used
 /// `NSStackViewDistribution::Fill` on a hard-coded oversize frame,
@@ -442,7 +435,7 @@ fn build_radio_stack_for_hosts(
 /// - Width is pinned via Auto Layout, height comes from
 ///   `fittingSize()` so the alert grows downward as needed.
 fn build_picker_stack(
-    rows: &[(String, String)],
+    rows: &[PickerRow],
     mtm: MainThreadMarker,
 ) -> (
     Retained<NSView>,
@@ -452,7 +445,7 @@ fn build_picker_stack(
     let stack = NSStackView::new(mtm);
     stack.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
     stack.setAlignment(NSLayoutAttribute::Leading);
-    stack.setSpacing(14.0);
+    stack.setSpacing(ROW_GAP);
 
     // Shared target+action for the whole group; see
     // `RadioGroupController` for why this is required.
@@ -461,7 +454,15 @@ fn build_picker_stack(
     let action = sel!(radioClicked:);
 
     let mut radios = Vec::with_capacity(rows.len());
-    for (i, (title, preview_body)) in rows.iter().enumerate() {
+    for (
+        i,
+        PickerRow {
+            title,
+            detail,
+            preview: preview_body,
+        },
+    ) in rows.iter().enumerate()
+    {
         let radio = unsafe {
             NSButton::buttonWithTitle_target_action(
                 &NSString::from_str(title),
@@ -479,19 +480,38 @@ fn build_picker_stack(
         });
         radios.push(radio.clone());
 
+        let text_width = ACCESSORY_WIDTH - ROW_TEXT_INDENT;
+        let detail_label = NSTextField::wrappingLabelWithString(&NSString::from_str(detail), mtm);
+        detail_label.setFont(Some(&NSFont::systemFontOfSize(12.0)));
+        detail_label.setPreferredMaxLayoutWidth(text_width);
+
         let preview = NSTextField::wrappingLabelWithString(&NSString::from_str(preview_body), mtm);
+        preview.setPreferredMaxLayoutWidth(text_width);
         preview.setFont(Some(
             &NSFont::userFixedPitchFontOfSize(11.0).unwrap_or(NSFont::systemFontOfSize(11.0)),
         ));
         preview.setSelectable(true);
         preview.setTextColor(Some(&NSColor::secondaryLabelColor()));
 
+        let text = NSStackView::new(mtm);
+        text.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
+        text.setAlignment(NSLayoutAttribute::Leading);
+        text.setSpacing(ROW_SPACING);
+        text.setEdgeInsets(NSEdgeInsets {
+            top: 0.0,
+            left: ROW_TEXT_INDENT,
+            bottom: 0.0,
+            right: 0.0,
+        });
+        text.addArrangedSubview(&detail_label);
+        text.addArrangedSubview(&preview);
+
         let row = NSStackView::new(mtm);
         row.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
         row.setAlignment(NSLayoutAttribute::Leading);
-        row.setSpacing(4.0);
+        row.setSpacing(ROW_SPACING);
         row.addArrangedSubview(&radio);
-        row.addArrangedSubview(&preview);
+        row.addArrangedSubview(&text);
         stack.addArrangedSubview(&row);
     }
 

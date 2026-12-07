@@ -25,7 +25,7 @@ fn missing_socket_exits_non_zero_and_does_not_exec() {
     let assertion = vet_cmd(&socket, dir.path())
         .args(["curl", "https://example.test/"])
         .assert()
-        .failure();
+        .code(78);
 
     let stderr = String::from_utf8(assertion.get_output().stderr.clone()).unwrap();
     assert!(
@@ -81,8 +81,24 @@ fn unparseable_command_does_not_reach_daemon_or_exec() {
     vet_cmd(&socket, dir.path())
         .args(["curl"]) // missing URL
         .assert()
-        .code(78)
+        .code(65)
         .stderr(contains("missing required argument"));
+
+    assert!(!marker.exists());
+}
+
+#[test]
+fn unknown_curl_flag_exits_65_without_reaching_daemon() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let socket = dir.path().join("unused.sock");
+    let marker = dir.path().join("ran.marker");
+    install_fake_curl(dir.path(), &marker);
+
+    vet_cmd(&socket, dir.path())
+        .args(["curl", "--no-such-flag", "https://example.test/"])
+        .assert()
+        .code(65)
+        .stderr(contains("unknown argument"));
 
     assert!(!marker.exists());
 }

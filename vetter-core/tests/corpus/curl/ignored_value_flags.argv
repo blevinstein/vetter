@@ -1,0 +1,10 @@
+# Credential-bearing ignored flags: values must not reach effects or extras (argv is stored verbatim).
+--proxy-user
+alice:proxy-secret-pw
+--oauth2-bearer
+bearer-secret-tok
+-e
+https://ref.example.test/
+-r
+0-99
+https://api.example.test/

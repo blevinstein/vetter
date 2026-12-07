@@ -1,0 +1,58 @@
+---
+source: vetter-core/tests/curl_corpus.rs
+expression: parsed
+---
+{
+  "command": "curl",
+  "argv": [
+    "curl",
+    "-s",
+    "--json",
+    "{\"name\":\"vet\"}",
+    "https://api.example.test/v1"
+  ],
+  "effects": [
+    {
+      "kind": "http_request",
+      "method": "POST",
+      "url": "https://api.example.test/v1",
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        },
+        {
+          "name": "Accept",
+          "value": "application/json"
+        }
+      ],
+      "body": {
+        "kind": "inline",
+        "bytes": [
+          123,
+          34,
+          110,
+          97,
+          109,
+          101,
+          34,
+          58,
+          34,
+          118,
+          101,
+          116,
+          34,
+          125
+        ]
+      },
+      "tls": "strict",
+      "follow_redirects": false
+    }
+  ],
+  "signals": [],
+  "display_hints": {
+    "primary_verb": "POST",
+    "primary_target": "https://api.example.test/v1",
+    "badges": []
+  }
+}

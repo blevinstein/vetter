@@ -375,18 +375,43 @@ suggestions"), §11. Picker-sheet UI design lives in
 Bugs and omissions in
 [vetter-core/src/parsers/curl/](vetter-core/src/parsers/curl/) around
 `Effect::FileRead` / `Effect::FileWrite` emission. Today the parser
-covers `-o` / `-O` / `-J` (writes) and `-T` / `-d @file` (reads), but
-several common flags fall through to `extras.unknown_long_flags` and
-silently mis-vet. Spec: `plans/Overview.md` §8.4. Each item lands with
+covers `-o` / `-O` / `-J` (writes) and `-T` / `-d @file` (reads); a flag
+missing from the table fails closed with `ParseError::UnknownArgument`
+rather than being vetted without it. Spec: `plans/Overview.md` §8.4. Each item lands with
 a fixture under
 [vetter-core/tests/corpus/curl/](vetter-core/tests/corpus/curl/) and a
 unit test in
 [vetter-core/src/tests/parsers_curl_state.rs](vetter-core/src/tests/parsers_curl_state.rs).
 
 - [x] Reject `-K` / `--config <file>` with `ParseError::Other` until we
-      recursively parse the referenced config (today it lands in
-      `extras.unknown_long_flags`, so a config containing `output =
-      /etc/passwd` or `url = https://attacker/` is invisible)
+      recursively parse the referenced config (a config containing
+      `output = /etc/passwd` or `url = https://attacker/` would
+      otherwise be invisible)
+- [x] Consume the values of value-taking curl flags with no vetting
+      meaning (`-m/--max-time`, `--connect-timeout`, `--retry*`,
+      `-e/--referer`, `--proxy-user`, `--oauth2-bearer`, …) via
+      `FlagId::Ignored`, so they no longer leak into the positional URL
+      (GitHub #8); credential values are dropped, never rendered
+      ([vetter-core/src/parsers/curl/flags.rs](vetter-core/src/parsers/curl/flags.rs))
+- [x] Model security-relevant curl value flags (GitHub #8 follow-up):
+      `--url` as a URL source, `--json`, file read/write flags
+      (`--netrc-file`, `--capath`, `--proxy-cert`, `--stderr`, `--hsts`, …),
+      `--socks*` proxies, `--connect-to` / `--doh-url` / `--dns-servers`
+      as `ResolveOverride` signals, `--oauth2-bearer` / `--aws-sigv4` auth;
+      `--url-query`, `--variable`, `--expand-*`, `--request-target`,
+      `--preproxy` fail closed
+- [x] Parse short-flag clusters like curl: a value-taking flag after bool
+      flags takes the rest of the token, else the next argv slot
+      (`-sm 10`, `-sm10`, `-sSLo out`, `-kX POST`), and ends the cluster;
+      an unknown char stops the walk and the remainder stays
+      `UnknownShort` (GitHub #8)
+- [x] Exit 65 (`EXIT_PARSE`) for `ParseError` in `vet` wrap/`--explain`
+      so the use-vet skill can tell parse gaps (stop) from daemon-down
+      (78, bare fallback allowed); spec edits to Overview §4 pending
+- [x] Fail closed on unknown flags: long names resolve by exact match
+      then unique prefix (`--max-t 10`); ambiguous prefixes and unknown
+      long/short flags return `ParseError` instead of being preserved
+      (GitHub #8)
 - [x] Reject `-:` / `--next` with `ParseError::Other` until the parser
       can split one invocation into multiple `HttpRequest` effects
       (today only the first request is rendered, the rest are
@@ -405,9 +430,8 @@ unit test in
       [vetter-core/src/parsers/curl/mod.rs](vetter-core/src/parsers/curl/mod.rs),
       [vetter-core/src/tests/parsers_curl_state.rs](vetter-core/src/tests/parsers_curl_state.rs))
 - [x] Reject `-F` / `--form` / `--form-string` with `ParseError::Other`
-      until we model multipart precisely (today they fall through to
-      `extras.unknown_short_flags` and silently mis-vet `-F
-      file=@/etc/passwd`). Multipart curl is uncommon in agent
+      until we model multipart precisely (otherwise `-F
+      file=@/etc/passwd` would be mis-vetted). Multipart curl is uncommon in agent
       workflows; failing closed beats failing open. Same pattern as
       `--config` / `-K` and `--next` / `-:` already use
       ([vetter-core/src/parsers/curl/state.rs](vetter-core/src/parsers/curl/state.rs),

@@ -1,0 +1,5 @@
+--hsts
+hsts.txt
+--netrc-file
+/home/u/.netrc
+https://x.test/

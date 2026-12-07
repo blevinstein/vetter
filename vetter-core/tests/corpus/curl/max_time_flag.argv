@@ -1,0 +1,9 @@
+# Issue #8: -m/--max-time value must not leak into the positional URL.
+-s
+-o
+/dev/null
+-w
+%{http_code}\n
+--max-time
+10
+https://tour.gleam.run

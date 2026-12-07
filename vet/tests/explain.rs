@@ -87,7 +87,7 @@ fn explain_known_path_without_parser_exits_78() {
 }
 
 #[test]
-fn explain_streaming_unsupported_exits_78() {
+fn explain_streaming_unsupported_exits_65() {
     let (mut cmd, _scratch) = vet_nocolor_clean();
     cmd.args([
         "--explain",
@@ -97,16 +97,16 @@ fn explain_streaming_unsupported_exits_78() {
         "https://example.test/upload",
     ])
     .assert()
-    .code(78)
+    .code(65)
     .stderr(contains("streaming"));
 }
 
 #[test]
-fn explain_parse_error_missing_url_exits_78() {
+fn explain_parse_error_missing_url_exits_65() {
     let (mut cmd, _scratch) = vet_nocolor_clean();
     cmd.args(["--explain", "curl", "-k"])
         .assert()
-        .code(78)
+        .code(65)
         .stderr(contains("missing required argument"));
 }
 
@@ -229,7 +229,7 @@ fn explain_happy_path_emits_nothing_to_stdout() {
 #[test]
 fn explain_parse_error_emits_nothing_to_stdout() {
     let (mut cmd, _scratch) = vet_nocolor_clean();
-    let assertion = cmd.args(["--explain", "curl", "-k"]).assert().code(78);
+    let assertion = cmd.args(["--explain", "curl", "-k"]).assert().code(65);
     let stdout = String::from_utf8(assertion.get_output().stdout.clone()).expect("utf-8");
     assert!(
         stdout.is_empty(),

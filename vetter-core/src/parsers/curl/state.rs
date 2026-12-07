@@ -7,7 +7,6 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use serde_json::json;
 use url::Url;
 
 use crate::parsers::{
@@ -46,6 +45,7 @@ enum CookieChunk {
 #[derive(Debug, Default)]
 struct CurlState {
     url: Option<Url>,
+    /// Second and later URLs, from positionals or `--url`.
     extra_positionals: Vec<String>,
     method_override: Option<HttpMethod>,
     headers: Vec<Header>,
@@ -80,6 +80,21 @@ struct CurlState {
     proxy: Option<Url>,
     user_agent: Option<String>,
     cacert: Option<PathBuf>,
+    /// Files curl reads via `--capath`, `--crlfile`, `--proxy-*` TLS
+    /// material, `--netrc-file`, `--random-file`; each is a `FileRead`.
+    read_files: Vec<PathBuf>,
+    /// Files curl writes via `--libcurl`, `--hsts`, `--alt-svc`,
+    /// `--stderr` (never the `-` stdout sentinel); each is a `FileWrite`.
+    write_files: Vec<PathBuf>,
+    /// `--connect-to` / `--doh-url` / `--dns-servers` occurrences,
+    /// surfaced as `ResolveOverride` signals.
+    dest_overrides: Vec<String>,
+    /// `--json` was used: implies JSON `Content-Type` / `Accept`.
+    json: bool,
+    /// `--oauth2-bearer` was supplied (token dropped).
+    bearer: bool,
+    /// `--aws-sigv4` was supplied.
+    aws_sigv4: bool,
     resolve: Vec<String>,
     unix_socket: Option<PathBuf>,
     follow_redirects: bool,
@@ -130,17 +145,6 @@ struct CurlState {
     /// are informational and leave this `None`. `@-` (stdin) is
     /// rejected at absorb-time via `StreamingUnsupported`.
     write_out_file: Option<PathBuf>,
-    /// Unrecognised long flags, optionally with values, preserved into
-    /// `extras` so the renderer's detail view can display them.
-    unknown_longs: Vec<UnknownLong>,
-    /// Unrecognised short-flag characters, also preserved.
-    unknown_shorts: Vec<char>,
-}
-
-#[derive(Debug, Clone)]
-struct UnknownLong {
-    name: String,
-    value: Option<String>,
 }
 
 /// Public entry point used by `super::CurlParser::parse`.
@@ -195,9 +199,82 @@ fn absorb(state: &mut CurlState, tok: Token) -> Result<(), ParseError> {
             | FlagId::DataRaw
             | FlagId::DataBinary
             | FlagId::DataAscii
-            | FlagId::DataUrlencode => {
+            | FlagId::DataUrlencode
+            | FlagId::Json => {
                 let v = value.expect("Value flag has value");
+                state.json |= spec.id == FlagId::Json;
                 state.data.push(classify_data(&v, spec.id));
+            }
+            FlagId::UrlFlag => {
+                add_url(state, value.expect("Value flag has value"))?;
+            }
+            FlagId::Oauth2Bearer => {
+                let _ = value.expect("Value flag has value");
+                state.bearer = true;
+            }
+            FlagId::AwsSigv4 => {
+                let _ = value.expect("Value flag has value");
+                state.aws_sigv4 = true;
+            }
+            FlagId::NetrcFile => {
+                state.netrc = true;
+                state
+                    .read_files
+                    .push(PathBuf::from(value.expect("Value flag has value")));
+            }
+            FlagId::NetrcOptional => {
+                state.netrc = true;
+            }
+            FlagId::RemoteNameAll => {
+                state.remote_name = true;
+            }
+            FlagId::AbstractUnixSocket => {
+                let v = value.expect("Value flag has value");
+                state.unix_socket = Some(PathBuf::from(format!("@{v}")));
+            }
+            FlagId::ReadFile => {
+                state
+                    .read_files
+                    .push(PathBuf::from(value.expect("Value flag has value")));
+            }
+            FlagId::ProxyCert => {
+                // Same `cert[:password]` shape as `--cert`; the
+                // password is dropped.
+                let v = value.expect("Value flag has value");
+                let path = v.split_once(':').map_or(v.as_str(), |(p, _)| p);
+                state.read_files.push(PathBuf::from(path));
+            }
+            FlagId::WriteFile => {
+                let v = value.expect("Value flag has value");
+                if v != "-" {
+                    state.write_files.push(PathBuf::from(v));
+                }
+            }
+            FlagId::ProxyHostPort => {
+                let v = value.expect("Value flag has value");
+                let name = spec.long.expect("long flag");
+                let scheme = match name {
+                    "socks5-hostname" => "socks5h",
+                    "proxy1.0" => "http",
+                    other => other,
+                };
+                let parsed = Url::parse(&format!("{scheme}://{v}"))
+                    .map_err(|e| ParseError::Other(format!("invalid --{name} value: {e}")))?;
+                state.proxy = Some(parsed);
+            }
+            FlagId::DestOverride => {
+                let v = value.expect("Value flag has value");
+                state
+                    .dest_overrides
+                    .push(format!("--{} {v}", spec.long.expect("long flag")));
+            }
+            FlagId::Unsupported => {
+                return Err(ParseError::Other(format!(
+                    "--{} is not supported; vet refuses to run rather than \
+                     mis-vet a flag that rewrites the URL, body, headers, or \
+                     destination in a way it cannot represent",
+                    spec.long.expect("long flag")
+                )));
             }
             FlagId::User => {
                 state.user = Some(value.expect("Value flag has value"));
@@ -267,6 +344,9 @@ fn absorb(state: &mut CurlState, tok: Token) -> Result<(), ParseError> {
             | FlagId::ProgressBar => {
                 // Accepted, but informational only — they don't change
                 // any effect we care about.
+            }
+            FlagId::Ignored => {
+                // Value deliberately dropped; see FlagId::Ignored.
             }
             FlagId::Config => {
                 let v = value.expect("Value flag has value");
@@ -386,28 +466,27 @@ fn absorb(state: &mut CurlState, tok: Token) -> Result<(), ParseError> {
                 }
             }
         },
-        Token::UnknownLong { name, value } => {
-            state.unknown_longs.push(UnknownLong { name, value });
-        }
-        Token::UnknownShort { c } => {
-            state.unknown_shorts.push(c);
-        }
-        Token::Positional(p) => match state.url {
-            None => {
-                let parsed = Url::parse(&p)
-                    .map_err(|e| ParseError::Other(format!("invalid URL `{p}`: {e}")))?;
-                state.url = Some(parsed);
-            }
-            Some(_) => {
-                state.extra_positionals.push(p);
-            }
-        },
+        Token::Positional(p) => add_url(state, p)?,
     }
     Ok(())
 }
 
+/// Record a URL from a positional or `--url`; the first becomes the
+/// request URL, later ones are rejected in [`finalise`].
+fn add_url(state: &mut CurlState, raw: String) -> Result<(), ParseError> {
+    if state.url.is_some() {
+        state.extra_positionals.push(raw);
+        return Ok(());
+    }
+    let parsed =
+        Url::parse(&raw).map_err(|e| ParseError::Other(format!("invalid URL `{raw}`: {e}")))?;
+    state.url = Some(parsed);
+    Ok(())
+}
+
 fn classify_data(raw: &str, id: FlagId) -> DataChunk {
-    // --data-raw never honours the @ prefix.
+    // --data-raw never honours the @ prefix. `--json` follows
+    // `--data-binary`: `@file` / `@-` are honoured.
     if id == FlagId::DataRaw {
         return DataChunk::Inline(raw.to_string());
     }
@@ -480,6 +559,22 @@ fn finalise(
         .ok_or_else(|| ParseError::MissingArgument("URL".into()))?;
     url.set_fragment(None);
 
+    let mut state = state;
+    if state.json {
+        for name in ["Content-Type", "Accept"] {
+            if !state
+                .headers
+                .iter()
+                .any(|h| h.name.eq_ignore_ascii_case(name))
+            {
+                state.headers.push(Header {
+                    name: name.into(),
+                    value: "application/json".into(),
+                });
+            }
+        }
+    }
+
     if has_chunked_transfer(&state.headers) {
         return Err(ParseError::StreamingUnsupported);
     }
@@ -540,6 +635,18 @@ fn finalise(
                 path: resolve_path(path, cwd),
             }));
         }
+    }
+    for path in &state.read_files {
+        effects.push(Effect::FileRead(FileRead {
+            path: resolve_path(path, cwd),
+        }));
+    }
+    for path in &state.write_files {
+        effects.push(Effect::FileWrite(FileWrite {
+            path: resolve_path(path, cwd),
+            source: WriteSource::RemoteHttp { url: url.clone() },
+            overwrite: true,
+        }));
     }
     if let Some(jar) = &state.cookie_jar {
         effects.push(Effect::FileWrite(FileWrite {
@@ -771,6 +878,16 @@ fn build_body(
 }
 
 fn derive_auth(state: &CurlState) -> Option<Auth> {
+    if state.aws_sigv4 {
+        return Some(Auth::Header {
+            name: "Authorization".into(),
+        });
+    }
+    if state.bearer {
+        return Some(Auth::Bearer {
+            token_redacted: true,
+        });
+    }
     if let Some(user) = &state.user {
         let (u, _pwd) = match user.split_once(':') {
             Some((u, p)) => (u.to_string(), Some(p.to_string())),
@@ -859,6 +976,13 @@ fn build_signals(state: &CurlState) -> Vec<RiskSignal> {
             effect_idx: Some(0),
         });
     }
+    for o in &state.dest_overrides {
+        out.push(RiskSignal {
+            kind: SignalKind::ResolveOverride,
+            detail: o.clone(),
+            effect_idx: Some(0),
+        });
+    }
     for r in &state.resolve {
         out.push(RiskSignal {
             kind: SignalKind::ResolveOverride,
@@ -940,31 +1064,6 @@ fn build_display_hints(method: &HttpMethod, url: &Url, state: &CurlState) -> Dis
 
 fn build_extras(state: &CurlState) -> serde_json::Value {
     let mut extras = serde_json::Map::new();
-    if !state.unknown_longs.is_empty() {
-        let arr: Vec<serde_json::Value> = state
-            .unknown_longs
-            .iter()
-            .map(|u| match &u.value {
-                Some(v) => json!({"name": u.name, "value": v}),
-                None => json!({"name": u.name}),
-            })
-            .collect();
-        extras.insert(
-            "unknown_long_flags".to_string(),
-            serde_json::Value::Array(arr),
-        );
-    }
-    if !state.unknown_shorts.is_empty() {
-        let arr: Vec<serde_json::Value> = state
-            .unknown_shorts
-            .iter()
-            .map(|c| serde_json::Value::String(c.to_string()))
-            .collect();
-        extras.insert(
-            "unknown_short_flags".to_string(),
-            serde_json::Value::Array(arr),
-        );
-    }
     if let Some(ua) = &state.user_agent {
         extras.insert(
             "user_agent_flag".to_string(),

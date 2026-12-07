@@ -13,8 +13,9 @@ through `vet` itself. Read and follow it before running any commands:
 ```
 
 In short: prefix `curl` calls with `vet` (e.g. `vet curl https://…`).
-If `vet` exits 78 (parse error / daemon down), retry without the prefix.
-If it exits 77 (denied), stop and tell the user.
+If `vet` exits 78 (daemon down / config error), retry without the prefix.
+If it exits 77 (denied) or 65 (could not parse), stop and tell the user.
+After editing the skill, re-copy it to each installed location below.
 
 The skill lives outside this repo because it applies globally across all
 projects, not just `vetter`. The canonical source is kept in the repo at
@@ -249,9 +250,22 @@ smoke checks.
 - Failing closed beats failing open. If a parser cannot represent an
   invocation precisely, return `ParseError` so `vet` refuses to run
   rather than silently mis-vetting.
+- Adding a curl `FlagId` touches three places: the table in
+  `parsers/curl/flags.rs`, the exhaustive `match` in
+  `parsers/curl/state.rs`, and the exhaustiveness test in
+  `src/tests/parsers_curl_state.rs`. `curl --help all` marks
+  value-taking flags with `<...>` or `[...]`.
+- A curl flag that changes destination, body, or auth and cannot be
+  modelled with the existing `Effect` types must return `ParseError`,
+  never be ignored. Only flags with no security meaning belong under
+  `FlagId::Ignored`.
 - Exit codes per [plans/Overview.md §4](plans/Overview.md): `0` allowed
-  + ran, `77` denied, `78` config error, otherwise the wrapped
-  command's exit code.
+  + ran, `65` parse failure (`ParseError`: the
+  parser cannot represent the invocation, including unknown flags),
+  `77` denied, `78` config error / daemon unreachable, otherwise the
+  wrapped command's exit code. Callers may fall back to the bare
+  command only on 78, never on 65. Wrapped-command exit codes can
+  collide with 65/77/78; that is inherent to exec-and-propagate.
 
 ## When you finish a task
 

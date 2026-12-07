@@ -568,16 +568,9 @@ fn bearer_header_yields_bearer_auth() {
 }
 
 #[test]
-fn unknown_long_flag_preserved_in_extras() {
-    let p = parse(&["--never-heard-of-it", "https://example.test/"]);
-    assert!(
-        p.extras
-            .get("unknown_long_flags")
-            .and_then(|v| v.as_array())
-            .is_some_and(|a| !a.is_empty()),
-        "extras: {:?}",
-        p.extras
-    );
+fn unknown_long_flag_fails_closed() {
+    let r = parse_stdin(&["--never-heard-of-it", "https://example.test/"], b"", 0);
+    assert!(matches!(r, Err(ParseError::UnknownArgument(_))), "{r:?}");
 }
 
 // -- relative-path resolution against EnvSnapshot::cwd ---------------
@@ -782,7 +775,22 @@ fn _exhaustive_flag_id_match_compiles() {
             | FlagId::TraceAscii
             | FlagId::EtagSave
             | FlagId::EtagCompare
-            | FlagId::WriteOut => {}
+            | FlagId::WriteOut
+            | FlagId::UrlFlag
+            | FlagId::Json
+            | FlagId::Oauth2Bearer
+            | FlagId::AwsSigv4
+            | FlagId::NetrcFile
+            | FlagId::NetrcOptional
+            | FlagId::RemoteNameAll
+            | FlagId::AbstractUnixSocket
+            | FlagId::ReadFile
+            | FlagId::ProxyCert
+            | FlagId::WriteFile
+            | FlagId::ProxyHostPort
+            | FlagId::DestOverride
+            | FlagId::Unsupported
+            | FlagId::Ignored => {}
         }
     }
     let _ = _check;
@@ -1538,4 +1546,270 @@ fn follow_redirects_signal_absent_without_flag() {
         .signals
         .iter()
         .any(|s| s.kind == SignalKind::FollowRedirects));
+}
+
+// -- security-relevant flags (GitHub #8 follow-up) -------------------
+
+fn parse_err(args: &[&str]) -> ParseError {
+    parse_argv(&argv(args), &StdinHandle::empty(), None).expect_err("should fail closed")
+}
+
+fn read_paths(p: &ParsedCommand) -> Vec<String> {
+    p.effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::FileRead(r) => Some(r.path.display().to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn write_paths(p: &ParsedCommand) -> Vec<String> {
+    p.effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::FileWrite(w) => Some(w.path.display().to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn header_value<'a>(p: &'a ParsedCommand, name: &str) -> Option<&'a str> {
+    http_of(p)
+        .headers
+        .iter()
+        .find(|h| h.name.eq_ignore_ascii_case(name))
+        .map(|h| h.value.as_str())
+}
+
+fn has_signal(p: &ParsedCommand, kind: SignalKind) -> bool {
+    p.signals.iter().any(|s| s.kind == kind)
+}
+
+#[test]
+fn url_flag_equals_form_is_http_request() {
+    let p = parse(&["--url=https://x.test/a"]);
+    assert_eq!(http_of(&p).url.as_str(), "https://x.test/a");
+}
+
+#[test]
+fn url_flag_separate_form_is_http_request() {
+    let p = parse(&["--url", "https://x.test/a"]);
+    assert_eq!(http_of(&p).url.as_str(), "https://x.test/a");
+}
+
+#[test]
+fn url_flag_plus_positional_is_multiple_urls() {
+    assert!(matches!(
+        parse_err(&["--url", "https://a.test/", "https://b.test/"]),
+        ParseError::Other(_)
+    ));
+    assert!(matches!(
+        parse_err(&["--url=https://a.test/", "--url=https://b.test/"]),
+        ParseError::Other(_)
+    ));
+}
+
+#[test]
+fn url_flag_with_next_is_rejected() {
+    assert!(matches!(
+        parse_err(&["--url=https://a.test/", "--next", "--url=https://b.test/"]),
+        ParseError::Other(_)
+    ));
+}
+
+#[test]
+fn json_implies_post_body_and_headers() {
+    let p = parse(&["--json", "{\"a\":1}", "https://x.test/"]);
+    let r = http_of(&p);
+    assert_eq!(r.method, HttpMethod::Post);
+    assert!(matches!(&r.body, Body::Inline { bytes } if bytes == b"{\"a\":1}"));
+    assert_eq!(header_value(&p, "content-type"), Some("application/json"));
+    assert_eq!(header_value(&p, "accept"), Some("application/json"));
+}
+
+#[test]
+fn json_keeps_user_supplied_headers() {
+    let p = parse(&[
+        "--json",
+        "{}",
+        "-H",
+        "content-type: application/vnd.x+json",
+        "https://x.test/",
+    ]);
+    assert_eq!(
+        header_value(&p, "Content-Type"),
+        Some("application/vnd.x+json")
+    );
+    assert_eq!(
+        http_of(&p)
+            .headers
+            .iter()
+            .filter(|h| h.name.eq_ignore_ascii_case("content-type"))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn json_respects_method_override_and_get() {
+    let p = parse(&["--json", "{}", "-X", "PUT", "https://x.test/"]);
+    assert_eq!(http_of(&p).method, HttpMethod::Put);
+    let p = parse(&["--json", "{}", "-G", "https://x.test/"]);
+    assert_eq!(http_of(&p).method, HttpMethod::Get);
+}
+
+#[test]
+fn json_at_file_is_file_read() {
+    let p = parse(&["--json", "@payload.json", "https://x.test/"]);
+    assert!(matches!(&http_of(&p).body, Body::FromFile { .. }));
+    assert_eq!(read_paths(&p), vec!["payload.json"]);
+}
+
+#[test]
+fn json_at_stdin_fails_closed() {
+    let r = parse_stdin(&["--json", "@-", "https://x.test/"], b"{}", 1024);
+    assert!(matches!(r, Err(ParseError::StreamingUnsupported)));
+}
+
+#[test]
+fn read_file_flags_emit_file_reads() {
+    let p = parse(&[
+        "--netrc-file",
+        "/n",
+        "--capath",
+        "/ca",
+        "--crlfile",
+        "/crl",
+        "--proxy-cacert",
+        "/pca",
+        "--proxy-cert",
+        "/pc:secret",
+        "--proxy-key",
+        "/pk",
+        "--proxy-crlfile",
+        "/pcrl",
+        "--proxy-capath",
+        "/pcap",
+        "--random-file",
+        "/rnd",
+        "https://x.test/",
+    ]);
+    assert_eq!(
+        read_paths(&p),
+        vec!["/n", "/ca", "/crl", "/pca", "/pc", "/pk", "/pcrl", "/pcap", "/rnd"]
+    );
+    assert_eq!(http_of(&p).auth, Some(Auth::Netrc));
+    assert!(!format!("{:?}{:?}", p.effects, p.extras).contains("secret"));
+}
+
+#[test]
+fn write_file_flags_emit_file_writes() {
+    let p = parse(&[
+        "--stderr",
+        "/e",
+        "--libcurl",
+        "/l.c",
+        "--hsts",
+        "/h",
+        "--alt-svc",
+        "/a",
+        "https://x.test/",
+    ]);
+    assert_eq!(write_paths(&p), vec!["/e", "/l.c", "/h", "/a"]);
+}
+
+#[test]
+fn write_file_dash_is_stdout() {
+    let p = parse(&["--stderr", "-", "--libcurl", "-", "https://x.test/"]);
+    assert!(write_paths(&p).is_empty());
+}
+
+#[test]
+fn write_file_relative_path_resolves_against_cwd() {
+    let p = parse_with_cwd(&["--hsts", "h.txt", "https://x.test/"], "/work");
+    assert_eq!(write_paths(&p), vec!["/work/h.txt"]);
+}
+
+#[test]
+fn socks_flags_set_proxy() {
+    for (flag, expected) in [
+        ("--socks4", "socks4://p.test:1080"),
+        ("--socks4a", "socks4a://p.test:1080"),
+        ("--socks5", "socks5://p.test:1080"),
+        ("--socks5-hostname", "socks5h://p.test:1080"),
+        ("--proxy1.0", "http://p.test:1080"),
+    ] {
+        let p = parse(&[flag, "p.test:1080", "https://x.test/"]);
+        let proxy = http_of(&p).proxy.as_ref().expect("proxy");
+        assert_eq!(proxy, &Url::parse(expected).unwrap(), "{flag}");
+    }
+}
+
+#[test]
+fn dest_override_flags_push_resolve_signal() {
+    for args in [
+        ["--connect-to", "a:443:evil:443"],
+        ["--doh-url", "https://doh.test/q"],
+        ["--dns-servers", "10.0.0.1"],
+    ] {
+        let p = parse(&[args[0], args[1], "https://x.test/"]);
+        let sig = p
+            .signals
+            .iter()
+            .find(|s| s.kind == SignalKind::ResolveOverride)
+            .expect("signal");
+        assert_eq!(sig.detail, format!("{} {}", args[0], args[1]));
+    }
+}
+
+#[test]
+fn abstract_unix_socket_pushes_unix_socket_signal() {
+    let p = parse(&["--abstract-unix-socket", "sock", "https://x.test/"]);
+    assert!(has_signal(&p, SignalKind::UnixSocket));
+}
+
+#[test]
+fn oauth2_bearer_sets_bearer_auth_without_leaking_token() {
+    let p = parse(&["--oauth2-bearer", "tok123", "https://x.test/"]);
+    assert_eq!(
+        http_of(&p).auth,
+        Some(Auth::Bearer {
+            token_redacted: true
+        })
+    );
+    assert!(!format!("{:?}{:?}", p.effects, p.extras).contains("tok123"));
+}
+
+#[test]
+fn aws_sigv4_sets_authorization_header_auth() {
+    let p = parse(&["--aws-sigv4", "aws:amz:r:s", "-u", "k:s", "https://x.test/"]);
+    assert_eq!(
+        http_of(&p).auth,
+        Some(Auth::Header {
+            name: "Authorization".into()
+        })
+    );
+}
+
+#[test]
+fn remote_name_all_writes_basename() {
+    let p = parse(&["--remote-name-all", "https://x.test/dir/f.bin"]);
+    assert_eq!(write_paths(&p), vec!["f.bin"]);
+}
+
+#[test]
+fn unrepresentable_flags_fail_closed() {
+    for args in [
+        &["--url-query", "a=b"][..],
+        &["--variable", "u=https://evil"],
+        &["--expand-url", "{{u}}"],
+        &["--expand-data", "{{u}}"],
+        &["--request-target", "/other"],
+        &["--preproxy", "socks5://p"],
+    ] {
+        let mut full = args.to_vec();
+        full.push("https://x.test/");
+        assert!(matches!(parse_err(&full), ParseError::Other(_)), "{args:?}");
+    }
 }

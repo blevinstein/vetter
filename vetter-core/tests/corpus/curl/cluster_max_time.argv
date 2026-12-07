@@ -1,0 +1,4 @@
+# Issue #8: -m in a short-flag cluster (`-sm 10`) must consume its value.
+-sm
+10
+https://tour.gleam.run

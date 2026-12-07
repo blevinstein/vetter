@@ -1,0 +1,41 @@
+---
+source: vetter-core/tests/curl_corpus.rs
+expression: parsed
+---
+{
+  "command": "curl",
+  "argv": [
+    "curl",
+    "--socks5-hostname",
+    "proxy.test:1080",
+    "--connect-to",
+    "x.test:443:y.test:443",
+    "https://x.test/"
+  ],
+  "effects": [
+    {
+      "kind": "http_request",
+      "method": "GET",
+      "url": "https://x.test/",
+      "headers": [],
+      "body": {
+        "kind": "none"
+      },
+      "tls": "strict",
+      "follow_redirects": false,
+      "proxy": "socks5h://proxy.test:1080"
+    }
+  ],
+  "signals": [
+    {
+      "kind": "resolve_override",
+      "detail": "--connect-to x.test:443:y.test:443",
+      "effect_idx": 0
+    }
+  ],
+  "display_hints": {
+    "primary_verb": "GET",
+    "primary_target": "https://x.test/",
+    "badges": []
+  }
+}

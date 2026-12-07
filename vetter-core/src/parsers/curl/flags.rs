@@ -5,11 +5,13 @@
 //! and emits one [`Token`] per flag/positional. Collection and
 //! finalisation live in [`super::state`].
 //!
-//! Curl's real flag set is enormous; we cover the subset exercised by
-//! the corpus in `vetter-core/tests/corpus/curl/`. Unknown long flags
-//! are preserved (not errored) per `plans/TestingPlan.md` §3.1; unknown
-//! short flags are also preserved as bool-like extras since we cannot
-//! know whether they take a value.
+//! The table covers modelled flags, benign value-taking flags that are
+//! consumed and ignored, and flags that fail closed. Long names resolve
+//! like curl's: an exact match wins, otherwise a unique prefix of a
+//! long name is accepted. Anything else, including an ambiguous prefix
+//! and any unlisted short character, is a [`ParseError`]: a flag whose
+//! arity is unknown cannot be skipped without risking a value being
+//! read as a URL.
 
 use crate::parsers::ParseError;
 
@@ -78,6 +80,45 @@ pub enum FlagId {
     EtagSave,
     EtagCompare,
     WriteOut,
+    /// `--url <u>`: a URL source equivalent to a positional URL.
+    UrlFlag,
+    /// `--json <data>`: `--data-binary` plus JSON `Content-Type` / `Accept`.
+    Json,
+    /// `--oauth2-bearer <token>`: bearer auth; the token is dropped.
+    Oauth2Bearer,
+    /// `--aws-sigv4 <provider>`: request signing via an `Authorization` header.
+    AwsSigv4,
+    /// `--netrc-file <file>`: netrc auth from an explicit file.
+    NetrcFile,
+    /// `--netrc-optional`: netrc auth when an entry exists.
+    NetrcOptional,
+    /// `--remote-name-all`: `-O` semantics for every URL.
+    RemoteNameAll,
+    /// `--abstract-unix-socket <name>`.
+    AbstractUnixSocket,
+    /// Value flag naming a file curl reads (CA dir, CRL, proxy TLS
+    /// material, entropy file). Handled by the flag's long name.
+    ReadFile,
+    /// `--proxy-cert <cert[:password]>`.
+    ProxyCert,
+    /// Value flag naming a file curl writes (`--libcurl`, `--hsts`,
+    /// `--alt-svc`, `--stderr`). `-` means stdout and is not a file.
+    WriteFile,
+    /// `--socks4` / `--socks4a` / `--socks5` / `--socks5-hostname` /
+    /// `--proxy1.0`: a proxy given as `host[:port]`; the scheme comes
+    /// from the flag's long name.
+    ProxyHostPort,
+    /// Flags that redirect where or how the connection is made
+    /// (`--connect-to`, `--doh-url`, `--dns-servers`); surfaced as a
+    /// `ResolveOverride` signal.
+    DestOverride,
+    /// Flags whose effect on the request cannot be represented; the
+    /// parser refuses rather than mis-vet.
+    Unsupported,
+    /// Value-taking flag with no effect on what vet renders or gates.
+    /// The value is consumed and dropped (never stored), so credential
+    /// values such as `--proxy-user` cannot reach `extras` or audit.
+    Ignored,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,6 +127,36 @@ pub struct FlagSpec {
     pub short: Option<char>,
     pub long: Option<&'static str>,
     pub kind: FlagKind,
+}
+
+/// Spec for a value-taking flag with no short form, dispatched by id.
+const fn long_only(id: FlagId, long: &'static str, kind: FlagKind) -> FlagSpec {
+    FlagSpec {
+        id,
+        short: None,
+        long: Some(long),
+        kind,
+    }
+}
+
+/// Spec for a value-taking flag whose value is irrelevant to vetting.
+const fn ignored(short: Option<char>, long: &'static str) -> FlagSpec {
+    FlagSpec {
+        id: FlagId::Ignored,
+        short,
+        long: Some(long),
+        kind: FlagKind::Value,
+    }
+}
+
+/// Spec for a presence-only flag with no effect on vetting.
+const fn ignored_bool(short: Option<char>, long: &'static str) -> FlagSpec {
+    FlagSpec {
+        id: FlagId::Ignored,
+        short,
+        long: Some(long),
+        kind: FlagKind::Bool,
+    }
 }
 
 /// The recognised flag set. Order is informational only; lookup is
@@ -214,7 +285,7 @@ pub const FLAG_SPECS: &[FlagSpec] = &[
     },
     FlagSpec {
         id: FlagId::Netrc,
-        short: None,
+        short: Some('n'),
         long: Some("netrc"),
         kind: FlagKind::Bool,
     },
@@ -402,10 +473,285 @@ pub const FLAG_SPECS: &[FlagSpec] = &[
         long: Some("write-out"),
         kind: FlagKind::Value,
     },
+    long_only(FlagId::UrlFlag, "url", FlagKind::MultiValue),
+    long_only(FlagId::Json, "json", FlagKind::MultiValue),
+    long_only(FlagId::Oauth2Bearer, "oauth2-bearer", FlagKind::Value),
+    long_only(FlagId::AwsSigv4, "aws-sigv4", FlagKind::Value),
+    long_only(FlagId::NetrcFile, "netrc-file", FlagKind::Value),
+    long_only(FlagId::NetrcOptional, "netrc-optional", FlagKind::Bool),
+    long_only(FlagId::RemoteNameAll, "remote-name-all", FlagKind::Bool),
+    long_only(
+        FlagId::AbstractUnixSocket,
+        "abstract-unix-socket",
+        FlagKind::Value,
+    ),
+    long_only(FlagId::ProxyCert, "proxy-cert", FlagKind::Value),
+    long_only(FlagId::DestOverride, "connect-to", FlagKind::MultiValue),
+    long_only(FlagId::DestOverride, "doh-url", FlagKind::Value),
+    long_only(FlagId::DestOverride, "dns-servers", FlagKind::Value),
+    long_only(FlagId::ProxyHostPort, "socks4", FlagKind::Value),
+    long_only(FlagId::ProxyHostPort, "socks4a", FlagKind::Value),
+    long_only(FlagId::ProxyHostPort, "socks5", FlagKind::Value),
+    long_only(FlagId::ProxyHostPort, "socks5-hostname", FlagKind::Value),
+    long_only(FlagId::ProxyHostPort, "proxy1.0", FlagKind::Value),
+    long_only(FlagId::ReadFile, "capath", FlagKind::Value),
+    long_only(FlagId::ReadFile, "crlfile", FlagKind::Value),
+    long_only(FlagId::ReadFile, "proxy-cacert", FlagKind::Value),
+    long_only(FlagId::ReadFile, "proxy-key", FlagKind::Value),
+    long_only(FlagId::ReadFile, "proxy-crlfile", FlagKind::Value),
+    long_only(FlagId::ReadFile, "proxy-capath", FlagKind::Value),
+    long_only(FlagId::ReadFile, "random-file", FlagKind::Value),
+    long_only(FlagId::WriteFile, "stderr", FlagKind::Value),
+    long_only(FlagId::WriteFile, "libcurl", FlagKind::Value),
+    long_only(FlagId::WriteFile, "hsts", FlagKind::Value),
+    long_only(FlagId::WriteFile, "alt-svc", FlagKind::Value),
+    long_only(FlagId::Unsupported, "url-query", FlagKind::MultiValue),
+    long_only(FlagId::Unsupported, "variable", FlagKind::MultiValue),
+    long_only(FlagId::Unsupported, "request-target", FlagKind::Value),
+    long_only(FlagId::Unsupported, "preproxy", FlagKind::Value),
+    long_only(FlagId::Unsupported, "expand-url", FlagKind::Value),
+    long_only(FlagId::Unsupported, "expand-data", FlagKind::MultiValue),
+    long_only(FlagId::Unsupported, "expand-json", FlagKind::MultiValue),
+    long_only(FlagId::Unsupported, "expand-header", FlagKind::MultiValue),
+    long_only(FlagId::Unsupported, "expand-request", FlagKind::Value),
+    long_only(FlagId::Unsupported, "expand-output", FlagKind::Value),
+    long_only(FlagId::Unsupported, "expand-proxy", FlagKind::Value),
+    long_only(FlagId::Unsupported, "expand-cookie", FlagKind::MultiValue),
+    long_only(FlagId::Unsupported, "expand-cookie-jar", FlagKind::Value),
+    long_only(FlagId::Unsupported, "expand-dump-header", FlagKind::Value),
+    long_only(FlagId::Unsupported, "expand-etag-compare", FlagKind::Value),
+    long_only(FlagId::Unsupported, "expand-etag-save", FlagKind::Value),
+    long_only(FlagId::Unsupported, "expand-form", FlagKind::MultiValue),
+    long_only(FlagId::Unsupported, "expand-user", FlagKind::Value),
+    long_only(FlagId::Unsupported, "expand-unix-socket", FlagKind::Value),
+    long_only(FlagId::Unsupported, "expand-write-out", FlagKind::Value),
+    // Value-taking flags with no vetting meaning (timeouts, TLS tuning,
+    // protocol options, credentials we never render). Consumed so their
+    // values cannot leak into the positional URL.
+    ignored(Some('m'), "max-time"),
+    ignored(None, "connect-timeout"),
+    ignored(None, "retry"),
+    ignored(None, "retry-delay"),
+    ignored(None, "retry-max-time"),
+    ignored(None, "limit-rate"),
+    ignored(Some('y'), "speed-time"),
+    ignored(Some('Y'), "speed-limit"),
+    ignored(None, "max-filesize"),
+    ignored(None, "max-redirs"),
+    ignored(Some('e'), "referer"),
+    ignored(Some('r'), "range"),
+    ignored(Some('z'), "time-cond"),
+    ignored(Some('C'), "continue-at"),
+    ignored(Some('Q'), "quote"),
+    ignored(Some('P'), "ftp-port"),
+    ignored(Some('U'), "proxy-user"),
+    ignored(None, "proxy-header"),
+    ignored(None, "interface"),
+    ignored(None, "expect100-timeout"),
+    ignored(None, "keepalive-time"),
+    ignored(None, "happy-eyeballs-timeout-ms"),
+    ignored(None, "local-port"),
+    ignored(None, "parallel-max"),
+    ignored(None, "rate"),
+    ignored(None, "tftp-blksize"),
+    ignored(Some('t'), "telnet-option"),
+    ignored(None, "ciphers"),
+    ignored(None, "tls13-ciphers"),
+    ignored(None, "curves"),
+    ignored(None, "tls-max"),
+    ignored(None, "tlsuser"),
+    ignored(None, "tlspassword"),
+    ignored(None, "tlsauthtype"),
+    ignored(None, "proxy-pass"),
+    ignored(None, "proxy-tlsuser"),
+    ignored(None, "proxy-tlspassword"),
+    ignored(None, "proxy-tlsauthtype"),
+    ignored(None, "proxy-ciphers"),
+    ignored(None, "proxy-tls13-ciphers"),
+    ignored(None, "proxy-service-name"),
+    ignored(None, "service-name"),
+    ignored(None, "delegation"),
+    ignored(None, "krb"),
+    ignored(None, "hostpubmd5"),
+    ignored(None, "hostpubsha256"),
+    ignored(None, "pinnedpubkey"),
+    ignored(None, "proxy-pinnedpubkey"),
+    ignored(None, "proxy-cert-type"),
+    ignored(None, "proxy-key-type"),
+    ignored(None, "ftp-account"),
+    ignored(None, "ftp-alternative-to-user"),
+    ignored(None, "ftp-method"),
+    ignored(None, "ftp-ssl-ccc-mode"),
+    ignored(None, "login-options"),
+    ignored(None, "sasl-authzid"),
+    ignored(None, "mail-auth"),
+    ignored(None, "mail-from"),
+    ignored(None, "mail-rcpt"),
+    ignored(None, "haproxy-clientip"),
+    ignored(None, "proto"),
+    ignored(None, "proto-default"),
+    ignored(None, "proto-redir"),
+    ignored(None, "socks5-gssapi-service"),
+    ignored(None, "dns-interface"),
+    ignored(None, "dns-ipv4-addr"),
+    ignored(None, "dns-ipv6-addr"),
+    ignored(None, "noproxy"),
+    ignored(None, "create-file-mode"),
+    ignored(None, "trace-config"),
+    ignored(None, "egd-file"),
+    // Presence-only flags with no vetting meaning.
+    ignored_bool(None, "anyauth"),
+    ignored_bool(Some('a'), "append"),
+    ignored_bool(None, "basic"),
+    ignored_bool(None, "ca-native"),
+    ignored_bool(None, "cert-status"),
+    ignored_bool(None, "compressed"),
+    ignored_bool(None, "compressed-ssh"),
+    ignored_bool(None, "crlf"),
+    ignored_bool(None, "digest"),
+    ignored_bool(Some('q'), "disable"),
+    ignored_bool(None, "disable-eprt"),
+    ignored_bool(None, "disable-epsv"),
+    ignored_bool(None, "disallow-username-in-url"),
+    ignored_bool(None, "doh-cert-status"),
+    ignored_bool(None, "fail-early"),
+    ignored_bool(None, "false-start"),
+    ignored_bool(None, "form-escape"),
+    ignored_bool(None, "ftp-create-dirs"),
+    ignored_bool(None, "ftp-pasv"),
+    ignored_bool(None, "ftp-pret"),
+    ignored_bool(None, "ftp-skip-pasv-ip"),
+    ignored_bool(None, "ftp-ssl-ccc"),
+    ignored_bool(None, "ftp-ssl-control"),
+    ignored_bool(Some('g'), "globoff"),
+    ignored_bool(None, "haproxy-protocol"),
+    ignored_bool(None, "http0.9"),
+    ignored_bool(Some('0'), "http1.0"),
+    ignored_bool(None, "http1.1"),
+    ignored_bool(None, "http2"),
+    ignored_bool(None, "http2-prior-knowledge"),
+    ignored_bool(None, "http3"),
+    ignored_bool(None, "http3-only"),
+    ignored_bool(None, "ignore-content-length"),
+    ignored_bool(Some('i'), "include"),
+    ignored_bool(Some('4'), "ipv4"),
+    ignored_bool(Some('6'), "ipv6"),
+    ignored_bool(Some('j'), "junk-session-cookies"),
+    ignored_bool(Some('l'), "list-only"),
+    ignored_bool(None, "mail-rcpt-allowfails"),
+    ignored_bool(None, "negotiate"),
+    ignored_bool(None, "no-alpn"),
+    ignored_bool(Some('N'), "no-buffer"),
+    ignored_bool(None, "no-keepalive"),
+    ignored_bool(None, "no-npn"),
+    ignored_bool(None, "no-progress-meter"),
+    ignored_bool(None, "no-sessionid"),
+    ignored_bool(None, "ntlm"),
+    ignored_bool(None, "ntlm-wb"),
+    ignored_bool(Some('Z'), "parallel"),
+    ignored_bool(None, "parallel-immediate"),
+    ignored_bool(None, "path-as-is"),
+    ignored_bool(None, "post301"),
+    ignored_bool(None, "post302"),
+    ignored_bool(None, "post303"),
+    ignored_bool(None, "proxy-anyauth"),
+    ignored_bool(None, "proxy-basic"),
+    ignored_bool(None, "proxy-ca-native"),
+    ignored_bool(None, "proxy-digest"),
+    ignored_bool(None, "proxy-http2"),
+    ignored_bool(None, "proxy-negotiate"),
+    ignored_bool(None, "proxy-ntlm"),
+    ignored_bool(None, "proxy-ssl-allow-beast"),
+    ignored_bool(None, "proxy-ssl-auto-client-cert"),
+    ignored_bool(None, "proxy-tlsv1"),
+    ignored_bool(Some('p'), "proxytunnel"),
+    ignored_bool(None, "raw"),
+    ignored_bool(Some('R'), "remote-time"),
+    ignored_bool(None, "remove-on-error"),
+    ignored_bool(None, "retry-all-errors"),
+    ignored_bool(None, "retry-connrefused"),
+    ignored_bool(None, "sasl-ir"),
+    ignored_bool(None, "socks5-basic"),
+    ignored_bool(None, "socks5-gssapi"),
+    ignored_bool(None, "socks5-gssapi-nec"),
+    ignored_bool(None, "ssl"),
+    ignored_bool(None, "ssl-allow-beast"),
+    ignored_bool(None, "ssl-auto-client-cert"),
+    ignored_bool(None, "ssl-no-revoke"),
+    ignored_bool(None, "ssl-reqd"),
+    ignored_bool(None, "ssl-revoke-best-effort"),
+    ignored_bool(Some('2'), "sslv2"),
+    ignored_bool(Some('3'), "sslv3"),
+    ignored_bool(None, "styled-output"),
+    ignored_bool(None, "suppress-connect-headers"),
+    ignored_bool(None, "tcp-fastopen"),
+    ignored_bool(None, "tcp-nodelay"),
+    ignored_bool(None, "tftp-no-options"),
+    ignored_bool(Some('1'), "tlsv1"),
+    ignored_bool(None, "tlsv1.0"),
+    ignored_bool(None, "tlsv1.1"),
+    ignored_bool(None, "tlsv1.2"),
+    ignored_bool(None, "tlsv1.3"),
+    ignored_bool(None, "tr-encoding"),
+    ignored_bool(None, "trace-ids"),
+    ignored_bool(None, "trace-time"),
+    ignored_bool(Some('B'), "use-ascii"),
+    ignored_bool(None, "xattr"),
+    long_only(FlagId::Insecure, "proxy-insecure", FlagKind::Bool),
+    long_only(FlagId::Insecure, "doh-insecure", FlagKind::Bool),
+    long_only(FlagId::Fail, "fail-with-body", FlagKind::Bool),
+    long_only(FlagId::DestOverride, "ipfs-gateway", FlagKind::Value),
+    FlagSpec {
+        id: FlagId::Unsupported,
+        short: Some('h'),
+        long: Some("help"),
+        kind: FlagKind::Value,
+    },
+    FlagSpec {
+        id: FlagId::Unsupported,
+        short: Some('V'),
+        long: Some("version"),
+        kind: FlagKind::Bool,
+    },
+    FlagSpec {
+        id: FlagId::Unsupported,
+        short: Some('M'),
+        long: Some("manual"),
+        kind: FlagKind::Bool,
+    },
+    long_only(FlagId::Unsupported, "metalink", FlagKind::Bool),
+    long_only(FlagId::Unsupported, "location-trusted", FlagKind::Bool),
 ];
 
 pub fn lookup_long(name: &str) -> Option<&'static FlagSpec> {
     FLAG_SPECS.iter().find(|s| s.long == Some(name))
+}
+
+/// Resolve a long flag name as curl does: exact match first, then a
+/// unique prefix of any long name.
+pub fn resolve_long(name: &str) -> Result<&'static FlagSpec, ParseError> {
+    if let Some(spec) = lookup_long(name) {
+        return Ok(spec);
+    }
+    let mut candidates = FLAG_SPECS.iter().filter(|s| {
+        s.long
+            .is_some_and(|l| !name.is_empty() && l.starts_with(name))
+    });
+    match (candidates.next(), candidates.next()) {
+        (Some(spec), None) => Ok(spec),
+        (None, _) => Err(ParseError::UnknownArgument(format!("--{name}"))),
+        (Some(first), Some(second)) => {
+            let names: Vec<String> = [first, second]
+                .into_iter()
+                .chain(candidates)
+                .filter_map(|s| s.long.map(|l| format!("--{l}")))
+                .collect();
+            Err(ParseError::Other(format!(
+                "ambiguous flag --{name}: matches {}",
+                names.join(", ")
+            )))
+        }
+    }
 }
 
 pub fn lookup_short(c: char) -> Option<&'static FlagSpec> {
@@ -422,20 +768,13 @@ pub enum Token {
         /// `Some` for Value/MultiValue flags; `None` for Bool flags.
         value: Option<String>,
     },
-    /// `--unknown-flag` or `--unknown-flag=value`. Preserved so the
-    /// renderer's detail view (via `extras`) can show it; never
-    /// auto-allowed against because the matcher ignores `extras`.
-    UnknownLong { name: String, value: Option<String> },
-    /// `-q` where `q` is not in the flag table. We don't know whether
-    /// it takes a value, so we never consume the next argv token.
-    UnknownShort { c: char },
     /// Anything not starting with `-`, plus everything after `--`.
     Positional(String),
 }
 
 /// Walk an argv slice (already with `argv[0]` stripped) and emit one
-/// [`Token`] per flag / positional. The only error path is a Value /
-/// MultiValue flag with no following argv slot.
+/// [`Token`] per flag / positional. Errors on an unknown or ambiguous
+/// flag, or a Value / MultiValue flag with no following argv slot.
 pub fn tokenise(argv: &[String]) -> Result<Vec<Token>, ParseError> {
     let mut out = Vec::with_capacity(argv.len());
     let mut i = 0;
@@ -457,36 +796,29 @@ pub fn tokenise(argv: &[String]) -> Result<Vec<Token>, ParseError> {
                 Some((n, v)) => (n, Some(v.to_string())),
                 None => (rest, None),
             };
-            match lookup_long(name) {
-                Some(spec) => match spec.kind {
-                    FlagKind::Bool => {
-                        if embedded.is_some() {
-                            return Err(ParseError::Other(format!(
-                                "flag --{name} does not take a value"
-                            )));
+            let spec = resolve_long(name)?;
+            match spec.kind {
+                FlagKind::Bool => {
+                    if embedded.is_some() {
+                        return Err(ParseError::Other(format!(
+                            "flag --{name} does not take a value"
+                        )));
+                    }
+                    out.push(Token::Known { spec, value: None });
+                }
+                FlagKind::Value | FlagKind::MultiValue => {
+                    let value = match embedded {
+                        Some(v) => v,
+                        None => {
+                            i += 1;
+                            argv.get(i)
+                                .cloned()
+                                .ok_or_else(|| ParseError::MissingArgument(format!("--{name}")))?
                         }
-                        out.push(Token::Known { spec, value: None });
-                    }
-                    FlagKind::Value | FlagKind::MultiValue => {
-                        let value = match embedded {
-                            Some(v) => v,
-                            None => {
-                                i += 1;
-                                argv.get(i).cloned().ok_or_else(|| {
-                                    ParseError::MissingArgument(format!("--{name}"))
-                                })?
-                            }
-                        };
-                        out.push(Token::Known {
-                            spec,
-                            value: Some(value),
-                        });
-                    }
-                },
-                None => {
-                    out.push(Token::UnknownLong {
-                        name: name.to_string(),
-                        value: embedded,
+                    };
+                    out.push(Token::Known {
+                        spec,
+                        value: Some(value),
                     });
                 }
             }
@@ -500,57 +832,30 @@ pub fn tokenise(argv: &[String]) -> Result<Vec<Token>, ParseError> {
                 i += 1;
                 continue;
             }
-            // `-Xfoo` or `-X foo` or `-kL` cluster.
-            let mut chars = rest.chars();
-            let first = chars.next().expect("non-empty");
-            let tail: String = chars.collect();
-            match lookup_short(first) {
-                Some(spec) => match spec.kind {
-                    FlagKind::Bool => {
-                        out.push(Token::Known { spec, value: None });
-                        // Remaining chars are clustered bool flags.
-                        for c in tail.chars() {
-                            match lookup_short(c) {
-                                Some(s) if s.kind == FlagKind::Bool => {
-                                    out.push(Token::Known {
-                                        spec: s,
-                                        value: None,
-                                    });
-                                }
-                                Some(_) => {
-                                    return Err(ParseError::Other(format!(
-                                        "value-taking short flag -{c} cannot appear inside a -{first}{tail} cluster"
-                                    )));
-                                }
-                                None => {
-                                    out.push(Token::UnknownShort { c });
-                                }
-                            }
-                        }
-                    }
-                    FlagKind::Value | FlagKind::MultiValue => {
-                        let value = if !tail.is_empty() {
-                            tail
-                        } else {
-                            i += 1;
-                            argv.get(i)
-                                .cloned()
-                                .ok_or_else(|| ParseError::MissingArgument(format!("-{first}")))?
-                        };
-                        out.push(Token::Known {
-                            spec,
-                            value: Some(value),
-                        });
-                    }
-                },
-                None => {
-                    out.push(Token::UnknownShort { c: first });
-                    // Conservatively treat any tail chars as further
-                    // unknown shorts so we don't silently swallow them.
-                    for c in tail.chars() {
-                        out.push(Token::UnknownShort { c });
-                    }
+            // Walk the cluster (`-kL`, `-sm10`, `-so file`, `-Xfoo`).
+            // A value-taking flag ends the cluster: its value is the rest
+            // of the token, or the next argv slot when nothing remains.
+            for (pos, c) in rest.char_indices() {
+                let spec =
+                    lookup_short(c).ok_or_else(|| ParseError::UnknownArgument(format!("-{c}")))?;
+                if spec.kind == FlagKind::Bool {
+                    out.push(Token::Known { spec, value: None });
+                    continue;
                 }
+                let attached = &rest[pos + c.len_utf8()..];
+                let value = if attached.is_empty() {
+                    i += 1;
+                    argv.get(i)
+                        .cloned()
+                        .ok_or_else(|| ParseError::MissingArgument(format!("-{c}")))?
+                } else {
+                    attached.to_string()
+                };
+                out.push(Token::Known {
+                    spec,
+                    value: Some(value),
+                });
+                break;
             }
             i += 1;
             continue;

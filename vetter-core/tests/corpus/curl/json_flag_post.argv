@@ -1,0 +1,4 @@
+-s
+--json
+{"name":"vet"}
+https://api.example.test/v1

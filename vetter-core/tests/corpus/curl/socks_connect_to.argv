@@ -1,0 +1,5 @@
+--socks5-hostname
+proxy.test:1080
+--connect-to
+x.test:443:y.test:443
+https://x.test/

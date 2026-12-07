@@ -46,6 +46,10 @@ use crate::color::{self, Style};
 use crate::messages::{explain_load_error, explain_parse_error, explain_resolve_error};
 use crate::update_check;
 
+/// Parser could not represent the invocation (`sysexits` EX_DATAERR).
+/// Distinct from `EXIT_CONFIG` so callers never mistake a parse gap
+/// for "vet unavailable".
+pub(crate) const EXIT_PARSE: u8 = 65;
 const EXIT_CONFIG: u8 = 78;
 const EXIT_DENY: u8 = 77;
 
@@ -88,7 +92,7 @@ pub fn run(
                 "vet: cannot vet `{cmd}` invocation: {}",
                 explain_parse_error(&e)
             );
-            return ExitCode::from(EXIT_CONFIG);
+            return ExitCode::from(EXIT_PARSE);
         }
     };
     parsed.signals.extend(analyze(&parsed));

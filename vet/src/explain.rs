@@ -28,6 +28,7 @@ use vetter_core::{
 
 use crate::color::{self, Style};
 use crate::messages::{explain_load_error, explain_parse_error, explain_resolve_error};
+use crate::wrap::EXIT_PARSE;
 
 /// Exit code for "config / not yet implemented / cannot vet" per
 /// `plans/Overview.md` §4. Mirrors `crate::EXIT_CONFIG`.
@@ -68,7 +69,7 @@ pub fn run(argv: Vec<String>, quiet: bool, allowlist_override: Option<&Path>) ->
                 "vet: cannot vet `{cmd}` invocation: {}",
                 explain_parse_error(&e)
             );
-            return ExitCode::from(EXIT_CONFIG);
+            return ExitCode::from(EXIT_PARSE);
         }
     };
     parsed.signals.extend(analyze(&parsed));

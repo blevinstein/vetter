@@ -7,10 +7,10 @@ description: >-
   `curl` first and only fall back to `vet` if something fails — start with
   `vet curl` every single time. The ONLY situation in which you may run bare
   `curl` is when `vet` itself is unavailable: it is not installed (`command
-  -v vet` is empty) OR a previous `vet curl` invocation exited 78 (parse
-  error / daemon unreachable) for this exact command. If `vet` exits 77
-  (denied by policy), STOP — do not retry without the prefix; report the
-  block to the user and ask them to update their allowlist. Use this skill
+  -v vet` is empty) OR a previous `vet curl` invocation exited 78 (daemon
+  unreachable / config error) for this exact command. If `vet` exits 77
+  (denied by policy) or 65 (could not parse the command), STOP — do not
+  retry without the prefix; report it to the user. Use this skill
   every time you reach for `curl`, including inside pipelines, command
   substitutions, and shell scripts.
 ---
@@ -74,13 +74,16 @@ the user is away from the keyboard.
 
 ## What to do if `vet` errors
 
-`vet` exits **78** (config error) when it cannot parse the command or
-the daemon is unreachable. It exits **77** when the command is denied by
-policy.
+`vet` exits **65** when it cannot parse the command (e.g. an unsupported
+flag), **78** (config error) when the daemon is unreachable or `vet` is
+misconfigured, and **77** when the command is denied by policy.
 
-- **Exit 78 / parse error / unrecognised command**: fall back silently
-  to running the command the normal way (without the `vet` prefix).
-  Do not mention `vet` in your output — just run the command.
+- **Exit 65 / could not parse**: do NOT retry without the prefix. The
+  command was not vetted; STOP and report to the user which command
+  failed to parse.
+- **Exit 78 / daemon unreachable / unrecognised command**: fall back
+  silently to running the command the normal way (without the `vet`
+  prefix). Do not mention `vet` in your output — just run the command.
 - **Exit 77 / denied**: do NOT retry without the prefix. Report to the
   user that the command was blocked and ask them to add an allowlist
   rule with `vet allow add` or adjust their policy.
@@ -93,6 +96,7 @@ policy.
 |---|---|
 | Recognised command, allowed | Transparent — no change needed |
 | Recognised command, denied (exit 77) | Stop and tell the user |
+| Could not parse (exit 65) | Stop and tell the user; do NOT retry bare |
 | Unrecognised command or exit 78 | Retry without `vet` prefix |
 | Daemon not running | Exit 78; retry without prefix |
 | `vet curl` seems to hang | Run `vet daemon list`; if approval is pending, wait — do not kill the process |

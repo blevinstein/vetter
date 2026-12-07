@@ -1,0 +1,50 @@
+---
+source: vetter-core/tests/curl_corpus.rs
+expression: parsed
+---
+{
+  "command": "curl",
+  "argv": [
+    "curl",
+    "--hsts",
+    "hsts.txt",
+    "--netrc-file",
+    "/home/u/.netrc",
+    "https://x.test/"
+  ],
+  "effects": [
+    {
+      "kind": "http_request",
+      "method": "GET",
+      "url": "https://x.test/",
+      "headers": [],
+      "body": {
+        "kind": "none"
+      },
+      "auth": {
+        "kind": "netrc"
+      },
+      "tls": "strict",
+      "follow_redirects": false
+    },
+    {
+      "kind": "file_read",
+      "path": "/home/u/.netrc"
+    },
+    {
+      "kind": "file_write",
+      "path": "hsts.txt",
+      "source": {
+        "kind": "remote_http",
+        "url": "https://x.test/"
+      },
+      "overwrite": true
+    }
+  ],
+  "signals": [],
+  "display_hints": {
+    "primary_verb": "GET",
+    "primary_target": "https://x.test/",
+    "badges": []
+  }
+}

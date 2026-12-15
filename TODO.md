@@ -416,6 +416,13 @@ unit test in
       can split one invocation into multiple `HttpRequest` effects
       (today only the first request is rendered, the rest are
       mis-vetted)
+- [ ] Spec follow-up for exit 65: propose adding it to `plans/Overview.md`
+      §4 and narrowing 78 to daemon/config errors (raise it, don't
+      silently edit the spec); check `plans/TestingPlan.md` §3.1 for
+      cases that still expect unknown flags preserved or parse errors as 78
+- [ ] Optional: a `vet: parse-error` marker on stderr so callers can tell
+      vet's own 65 from a wrapped command's 65; schemeless `-x host:port`;
+      model `--alt-svc` file reads
 - [x] Resolve relative paths against `EnvSnapshot::cwd` inside the
       parser before constructing `FileRead` / `FileWrite`, so `-o
       ./out`, `-O thing.tgz`, `-d @./payload.json`, `-T rel` no longer

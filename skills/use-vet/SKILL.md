@@ -71,6 +71,13 @@ the user is away from the keyboard.
   - If there is no pending approval (and the command still isn't
     returning), then it's reasonable to treat it as a genuine hang and
     investigate/kill it as you normally would.
+- `vet` writes its banner to stderr, and the line `Match: no rule` there
+  is the clue that an approval is pending. The first time you request a
+  host, don't add `2>/dev/null`; suppress stderr only for hosts that
+  already have a rule.
+- A loop over several new URLs asks for one approval at a time, so it
+  looks hung for much longer. Tell the user how many approvals are
+  coming before you start, or request one URL per call.
 
 ## What to do if `vet` errors
 

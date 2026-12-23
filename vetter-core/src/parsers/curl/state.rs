@@ -7,7 +7,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use url::Url;
+use url::{Host, Url};
 
 use crate::parsers::{
     Auth, Badge, BadgeSeverity, Body, DisplayHints, Effect, FileRead, FileWrite, Header,
@@ -478,10 +478,43 @@ fn add_url(state: &mut CurlState, raw: String) -> Result<(), ParseError> {
         state.extra_positionals.push(raw);
         return Ok(());
     }
-    let parsed =
-        Url::parse(&raw).map_err(|e| ParseError::Other(format!("invalid URL `{raw}`: {e}")))?;
-    state.url = Some(parsed);
+    state.url = Some(parse_request_url(&raw)?);
     Ok(())
+}
+
+/// Parse a curl request URL. Curl treats schemeless URLs as HTTP unless
+/// its hostname-prefix guessing selects another protocol. Loopback names
+/// cannot trigger those prefixes, so support them here; accepting
+/// schemeless non-loopback input would require mirroring that guessing,
+/// so those stay fail-closed.
+fn parse_request_url(raw: &str) -> Result<Url, ParseError> {
+    if raw.contains("://") {
+        let parsed =
+            Url::parse(raw).map_err(|e| ParseError::Other(format!("invalid URL `{raw}`: {e}")))?;
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return Err(ParseError::Other(format!(
+                "unsupported URL scheme `{}` in `{raw}`; vet only models http:// and https:// requests",
+                parsed.scheme()
+            )));
+        }
+        return Ok(parsed);
+    }
+
+    let with_scheme = format!("http://{raw}");
+    let parsed = Url::parse(&with_scheme)
+        .map_err(|e| ParseError::Other(format!("invalid URL `{raw}`: {e}")))?;
+    let loopback = match parsed.host() {
+        Some(Host::Domain(host)) => host.eq_ignore_ascii_case("localhost"),
+        Some(Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    };
+    if !loopback {
+        return Err(ParseError::Other(format!(
+            "schemeless non-loopback URL `{raw}` is not supported; use an explicit http:// or https:// URL"
+        )));
+    }
+    Ok(parsed)
 }
 
 fn classify_data(raw: &str, id: FlagId) -> DataChunk {

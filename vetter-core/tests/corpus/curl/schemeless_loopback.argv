@@ -1,0 +1,2 @@
+# Schemeless loopback host:port; curl treats this as HTTP.
+localhost:6007

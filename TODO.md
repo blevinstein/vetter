@@ -416,6 +416,14 @@ unit test in
       can split one invocation into multiple `HttpRequest` effects
       (today only the first request is rendered, the rest are
       mis-vetted)
+- [x] Parse schemeless loopback URLs (`localhost:6007`, loopback IPs)
+      as `http://…` so their allowlist suggestions exist; keep other
+      schemeless hostnames fail-closed until curl's protocol-prefix
+      guessing is modelled, reject explicit non-HTTP(S) schemes, and
+      fail closed on `--proto-default` because it changes schemeless
+      URL semantics
+      ([vetter-core/src/parsers/curl/state.rs](vetter-core/src/parsers/curl/state.rs),
+      [vetterd/tests/suggestions_admin.rs](vetterd/tests/suggestions_admin.rs))
 - [ ] Spec follow-up for exit 65: propose adding it to `plans/Overview.md`
       §4 and narrowing 78 to daemon/config errors (raise it, don't
       silently edit the spec); check `plans/TestingPlan.md` §3.1 for

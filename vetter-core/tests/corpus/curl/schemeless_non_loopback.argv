@@ -1,0 +1,2 @@
+# Schemeless non-loopback stays fail-closed until curl's protocol guessing is modelled.
+example.com:443

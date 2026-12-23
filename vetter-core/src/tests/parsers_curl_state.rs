@@ -52,6 +52,52 @@ fn implicit_method_is_get() {
 }
 
 #[test]
+fn schemeless_host_port_is_http_and_yields_allowlist_suggestions() {
+    let p = parse(&["localhost:6007"]);
+    let req = http_of(&p);
+    assert_eq!(req.url.as_str(), "http://localhost:6007/");
+    assert_eq!(req.url.host_str(), Some("localhost"));
+    assert_eq!(req.url.port(), Some(6007));
+    assert_eq!(req.tls, TlsPolicy::Plaintext);
+    assert!(!crate::suggest::allowlist_suggestions(&p).is_empty());
+}
+
+#[test]
+fn schemeless_loopback_ips_are_http() {
+    for raw in ["127.0.0.1:6007", "[::1]:6007"] {
+        let p = parse(&[raw]);
+        assert_eq!(http_of(&p).url.scheme(), "http", "{raw}");
+        assert_eq!(http_of(&p).url.port(), Some(6007), "{raw}");
+    }
+}
+
+#[test]
+fn schemeless_non_loopback_fails_closed() {
+    let r = parse_argv(&argv(&["example.com:443"]), &StdinHandle::empty(), None);
+    assert!(matches!(r, Err(ParseError::Other(_))));
+}
+
+#[test]
+fn proto_default_fails_closed() {
+    let r = parse_argv(
+        &argv(&["--proto-default", "https", "localhost:6007"]),
+        &StdinHandle::empty(),
+        None,
+    );
+    assert!(matches!(r, Err(ParseError::Other(_))));
+}
+
+#[test]
+fn non_http_scheme_fails_closed() {
+    let r = parse_argv(
+        &argv(&["ftp://example.test/file"]),
+        &StdinHandle::empty(),
+        None,
+    );
+    assert!(matches!(r, Err(ParseError::Other(_))));
+}
+
+#[test]
 fn implicit_method_with_data_is_post() {
     let p = parse(&["-d", "foo=bar", "https://example.test/"]);
     assert_eq!(http_of(&p).method, HttpMethod::Post);

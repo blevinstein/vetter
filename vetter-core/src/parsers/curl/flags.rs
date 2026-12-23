@@ -589,7 +589,9 @@ pub const FLAG_SPECS: &[FlagSpec] = &[
     ignored(None, "mail-rcpt"),
     ignored(None, "haproxy-clientip"),
     ignored(None, "proto"),
-    ignored(None, "proto-default"),
+    // `--proto-default` changes the scheme of schemeless URLs, so it
+    // cannot be ignored while the parser only models HTTP(S) requests.
+    long_only(FlagId::Unsupported, "proto-default", FlagKind::Value),
     ignored(None, "proto-redir"),
     ignored(None, "socks5-gssapi-service"),
     ignored(None, "dns-interface"),

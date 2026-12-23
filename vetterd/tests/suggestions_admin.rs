@@ -200,6 +200,43 @@ fn covering_rule_for(host: &str) -> Rule {
 }
 
 #[test]
+fn schemeless_loopback_request_has_allowlist_suggestions() {
+    let daemon = DaemonHandle::spawn();
+    let (req_id, worker) = submit_pending_request(&daemon.socket, "localhost:6007");
+    wait_pending(&daemon.admin_socket, &req_id);
+
+    let resp = send_mgmt(
+        &daemon.admin_socket,
+        MgmtRequest::SuggestionsFor { id: req_id.clone() },
+    );
+    match resp {
+        MgmtResponse::Suggestions { allowlist, .. } => {
+            assert!(
+                !allowlist.is_empty(),
+                "schemeless localhost request must produce allowlist suggestions"
+            );
+            assert_eq!(
+                allowlist[0]
+                    .rule
+                    .when
+                    .http
+                    .as_ref()
+                    .unwrap()
+                    .url
+                    .as_ref()
+                    .unwrap()
+                    .host,
+                Some(HostPattern::One("localhost".into()))
+            );
+        }
+        other => panic!("unexpected admin response: {other:?}"),
+    }
+
+    daemon.kill();
+    let _ = worker.join();
+}
+
+#[test]
 fn add_rule_auto_approves_matching_pending() {
     let daemon = DaemonHandle::spawn();
     let (req_id, worker) =

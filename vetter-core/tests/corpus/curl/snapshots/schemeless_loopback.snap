@@ -1,0 +1,30 @@
+---
+source: vetter-core/tests/curl_corpus.rs
+expression: parsed
+---
+{
+  "command": "curl",
+  "argv": [
+    "curl",
+    "localhost:6007"
+  ],
+  "effects": [
+    {
+      "kind": "http_request",
+      "method": "GET",
+      "url": "http://localhost:6007/",
+      "headers": [],
+      "body": {
+        "kind": "none"
+      },
+      "tls": "plaintext",
+      "follow_redirects": false
+    }
+  ],
+  "signals": [],
+  "display_hints": {
+    "primary_verb": "GET",
+    "primary_target": "http://localhost:6007/",
+    "badges": []
+  }
+}

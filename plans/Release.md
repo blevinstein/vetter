@@ -65,8 +65,29 @@ cannot use it.
 
 Back the identity up immediately: Keychain Access → My Certificates →
 right-click it → Export… as a password-protected `.p12`, stored in a
-password manager. Losing the key means issuing a new certificate (see
-troubleshooting).
+password manager. If `.p12` is unavailable, expand the certificate and
+select both it and its private key before exporting; if it is still
+unavailable, the key is non-exportable and cannot be backed up. Losing
+the key means issuing a new certificate (see troubleshooting).
+
+#### Restoring a certificate backup on a new machine
+
+The `.p12` restores only the signing identity. Restore the notary API
+key and release env file separately.
+
+1. Copy the `.p12` to the new machine through the password manager or
+   another secure channel; do not commit it or leave it in cloud sync.
+2. Double-click it, choose the **login** keychain, and enter the export
+   password. Keychain Access should show the certificate under **My
+   Certificates** with a private key nested beneath it.
+3. Install `DeveloperIDG2CA.cer` from
+   <https://www.apple.com/certificateauthority/> into the login
+   keychain if the certificate shows as untrusted. Leave trust on "Use
+   System Defaults".
+4. Copy `AuthKey_<KEYID>.p8` into `~/.private/` (mode 600) and recreate
+   `~/.private/vetter-release.env` (also mode 600) as shown below.
+5. Remove the temporary `.p12` copy after the import, then confirm that
+   `security find-identity -v -p codesigning` prints the identity.
 
 Confirm with:
 

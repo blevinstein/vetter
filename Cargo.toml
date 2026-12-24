@@ -25,7 +25,12 @@ anstyle = "1"
 
 ulid = "1"
 semver = "1"
-ureq = "3"
+ureq = { version = "3", default-features = false, features = [
+    "gzip",
+    "rustls-no-provider",
+] }
+rustls-native-certs = "0.8"
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 
 assert_cmd = "2"
 predicates = "3"

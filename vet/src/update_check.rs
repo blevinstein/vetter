@@ -17,9 +17,11 @@
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use semver::Version;
+use ureq::tls::{Certificate, RootCerts, TlsConfig};
 use vetter_core::update::{
     cache_path, load_cache_from, notice_text, parse_brew_cask_version,
     parse_github_release_version, parse_version, staleness, store_cache_to, Staleness, UpdateCache,
@@ -176,8 +178,26 @@ fn fetch_from_brew() -> Result<Version, String> {
 }
 
 fn fetch_from_github() -> Result<Version, String> {
+    let native = rustls_native_certs::load_native_certs();
+    if native.certs.is_empty() {
+        return Err(format!(
+            "no native root certificates loaded ({} errors)",
+            native.errors.len()
+        ));
+    }
+    let certs: Vec<_> = native
+        .certs
+        .iter()
+        .map(|cert| Certificate::from_der(cert.as_ref()).to_owned())
+        .collect();
+    let crypto = Arc::new(rustls::crypto::ring::default_provider());
+    let tls = TlsConfig::builder()
+        .root_certs(RootCerts::new_with_certs(&certs))
+        .unversioned_rustls_crypto_provider(crypto)
+        .build();
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(FETCH_TIMEOUT))
+        .tls_config(tls)
         .build()
         .into();
     let body = agent

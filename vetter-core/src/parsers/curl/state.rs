@@ -54,6 +54,8 @@ struct CurlState {
     upload: Option<PathBuf>,
     /// `-o <path>`.
     output: Option<PathBuf>,
+    /// `--out-null`: response bytes are discarded rather than written.
+    out_null: bool,
     /// `--output-dir <dir>`: prefix applied to relative `-o`/`-O`/`-J`
     /// paths before `cwd` resolution. Absolute `-o` paths ignore it.
     /// Last-occurrence-wins per curl.
@@ -250,6 +252,11 @@ fn absorb(state: &mut CurlState, tok: Token) -> Result<(), ParseError> {
                     state.write_files.push(PathBuf::from(v));
                 }
             }
+            FlagId::ReadWriteFile => {
+                let path = PathBuf::from(value.expect("Value flag has value"));
+                state.read_files.push(path.clone());
+                state.write_files.push(path);
+            }
             FlagId::ProxyHostPort => {
                 let v = value.expect("Value flag has value");
                 let name = spec.long.expect("long flag");
@@ -271,8 +278,8 @@ fn absorb(state: &mut CurlState, tok: Token) -> Result<(), ParseError> {
             FlagId::Unsupported => {
                 return Err(ParseError::Other(format!(
                     "--{} is not supported; vet refuses to run rather than \
-                     mis-vet a flag that rewrites the URL, body, headers, or \
-                     destination in a way it cannot represent",
+                     mis-vet a flag whose effect on the request or invocation \
+                     it cannot represent",
                     spec.long.expect("long flag")
                 )));
             }
@@ -284,6 +291,9 @@ fn absorb(state: &mut CurlState, tok: Token) -> Result<(), ParseError> {
             }
             FlagId::Output => {
                 state.output = Some(PathBuf::from(value.expect("Value flag has value")));
+            }
+            FlagId::OutNull => {
+                state.out_null = true;
             }
             FlagId::OutputDir => {
                 state.output_dir = Some(PathBuf::from(value.expect("Value flag has value")));
@@ -967,6 +977,9 @@ fn derive_auth(state: &CurlState) -> Option<Auth> {
 }
 
 fn build_file_write(state: &CurlState, url: &Url, cwd: Option<&Path>) -> Option<FileWrite> {
+    if state.out_null {
+        return None;
+    }
     let raw: PathBuf = if let Some(path) = &state.output {
         path.clone()
     } else if state.remote_name || state.remote_header_name {
@@ -1044,7 +1057,7 @@ fn build_signals(state: &CurlState) -> Vec<RiskSignal> {
             effect_idx: Some(0),
         });
     }
-    if state.remote_header_name {
+    if state.remote_header_name && !state.out_null {
         out.push(RiskSignal {
             kind: SignalKind::RemoteHeaderName,
             detail: "filename from response Content-Disposition (placeholder path)".into(),
@@ -1061,7 +1074,7 @@ fn build_signals(state: &CurlState) -> Vec<RiskSignal> {
     if state.follow_redirects {
         out.push(RiskSignal {
             kind: SignalKind::FollowRedirects,
-            detail: "-L follows HTTP redirects".into(),
+            detail: "follows HTTP redirects".into(),
             effect_idx: Some(0),
         });
     }

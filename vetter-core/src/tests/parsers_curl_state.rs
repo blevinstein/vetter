@@ -499,6 +499,23 @@ fn output_flag_emits_file_write() {
 }
 
 #[test]
+fn out_null_suppresses_output_file_write() {
+    let p = parse(&[
+        "-o",
+        "/tmp/out",
+        "--out-null",
+        "https://example.test/file.json",
+    ]);
+    assert!(write_paths(&p).is_empty());
+}
+
+#[test]
+fn out_null_suppresses_remote_name_file_write() {
+    let p = parse(&["-O", "--out-null", "https://example.test/file.json"]);
+    assert!(write_paths(&p).is_empty());
+}
+
+#[test]
 fn remote_name_uses_url_basename_for_path() {
     let p = parse(&["-O", "https://example.test/dir/thing.tgz"]);
     let writes: Vec<&FileWrite> = p
@@ -833,6 +850,8 @@ fn _exhaustive_flag_id_match_compiles() {
             | FlagId::ReadFile
             | FlagId::ProxyCert
             | FlagId::WriteFile
+            | FlagId::ReadWriteFile
+            | FlagId::OutNull
             | FlagId::ProxyHostPort
             | FlagId::DestOverride
             | FlagId::Unsupported
@@ -1585,6 +1604,16 @@ fn location_long_flag_pushes_follow_redirects_signal() {
 }
 
 #[test]
+fn follow_flag_pushes_follow_redirects_signal() {
+    let p = parse(&["--follow", "https://example.test/redir"]);
+    assert!(http_of(&p).follow_redirects);
+    assert!(p
+        .signals
+        .iter()
+        .any(|s| s.kind == SignalKind::FollowRedirects));
+}
+
+#[test]
 fn follow_redirects_signal_absent_without_flag() {
     let p = parse(&["https://example.test/"]);
     assert!(!http_of(&p).follow_redirects);
@@ -1845,6 +1874,19 @@ fn remote_name_all_writes_basename() {
 }
 
 #[test]
+fn knownhosts_is_a_file_read() {
+    let p = parse(&["--knownhosts", "/tmp/known_hosts", "https://x.test/"]);
+    assert_eq!(read_paths(&p), vec!["/tmp/known_hosts"]);
+}
+
+#[test]
+fn ssl_sessions_is_a_file_read_and_write() {
+    let p = parse(&["--ssl-sessions", "/tmp/sessions", "https://x.test/"]);
+    assert_eq!(read_paths(&p), vec!["/tmp/sessions"]);
+    assert_eq!(write_paths(&p), vec!["/tmp/sessions"]);
+}
+
+#[test]
 fn unrepresentable_flags_fail_closed() {
     for args in [
         &["--url-query", "a=b"][..],
@@ -1853,6 +1895,8 @@ fn unrepresentable_flags_fail_closed() {
         &["--expand-data", "{{u}}"],
         &["--request-target", "/other"],
         &["--preproxy", "socks5://p"],
+        &["--dump-ca-embed"],
+        &["--tls-earlydata"],
     ] {
         let mut full = args.to_vec();
         full.push("https://x.test/");

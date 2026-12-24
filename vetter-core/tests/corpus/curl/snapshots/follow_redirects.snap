@@ -25,7 +25,7 @@ expression: parsed
   "signals": [
     {
       "kind": "follow_redirects",
-      "detail": "-L follows HTTP redirects",
+      "detail": "follows HTTP redirects",
       "effect_idx": 0
     }
   ],

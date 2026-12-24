@@ -1544,7 +1544,7 @@ fn radio_group(rows: &[PickerRow], default_idx: usize) -> (GtkBox, Vec<CheckButt
             detail.set_halign(Align::Start);
             detail.set_xalign(0.0);
             detail.set_wrap(true);
-            detail.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+            detail.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
             detail.set_margin_start(24);
             entry.append(&detail);
         }
@@ -1552,7 +1552,7 @@ fn radio_group(rows: &[PickerRow], default_idx: usize) -> (GtkBox, Vec<CheckButt
         if !row.preview.is_empty() {
             let preview = plain_mono(&row.preview);
             preview.set_wrap(true);
-            preview.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+            preview.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
             preview.set_margin_start(24);
             preview.add_css_class("dim-label");
             entry.append(&preview);

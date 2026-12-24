@@ -88,7 +88,7 @@ impl Scratch {
     /// scratch socket / pidfile / audit / allowlist as `doctor()`
     /// would otherwise see.
     fn start_daemon(&self) {
-        let vetterd_bin = assert_cmd::cargo::cargo_bin("vetterd");
+        let vetterd_bin = common::workspace_bin("vetterd");
         let mut start = assert_cmd::Command::cargo_bin("vet").expect("vet");
         start
             .env("HOME", self.dir.path())

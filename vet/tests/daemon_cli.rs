@@ -46,7 +46,7 @@ impl Scratch {
 
     fn vet(&self) -> assert_cmd::Command {
         let mut cmd = common::vet_cmd(&self.socket, self.dir.path());
-        let vetterd_bin = assert_cmd::cargo::cargo_bin("vetterd");
+        let vetterd_bin = common::workspace_bin("vetterd");
         cmd.env("VETTERD_BIN", &vetterd_bin)
             .env("VETTERD_PIDFILE", &self.pidfile)
             .env("VETTER_AUDIT_LOG", &self.audit)
@@ -262,7 +262,7 @@ impl Scratch {
     /// tests need a `vet curl` left *parked* in the daemon's pending
     /// queue while a second `vet` resolves it.
     fn vet_spawnable(&self) -> std::process::Command {
-        let mut cmd = std::process::Command::new(assert_cmd::cargo::cargo_bin("vet"));
+        let mut cmd = std::process::Command::new(common::workspace_bin("vet"));
         let prior = std::env::var_os("PATH").unwrap_or_default();
         let mut new_path = std::ffi::OsString::new();
         new_path.push(self.dir.path());
@@ -270,7 +270,7 @@ impl Scratch {
         new_path.push(prior);
         cmd.env("PATH", new_path)
             .env("VETTERD_SOCKET", &self.socket)
-            .env("VETTERD_BIN", assert_cmd::cargo::cargo_bin("vetterd"))
+            .env("VETTERD_BIN", common::workspace_bin("vetterd"))
             .env("VETTERD_PIDFILE", &self.pidfile)
             .env("VETTER_AUDIT_LOG", &self.audit)
             .env("VETTER_ALLOWLIST", &self.allowlist)

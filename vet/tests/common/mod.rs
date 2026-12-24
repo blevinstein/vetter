@@ -25,6 +25,29 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 
+/// Locate another workspace binary from an integration test. Cargo only
+/// exports `CARGO_BIN_EXE_*` for binaries in the test target's own package;
+/// the fallback handles both the traditional `target/<profile>/deps` layout
+/// and the newer `target/<profile>/build/<pkg>/<hash>/out` layout.
+pub fn workspace_bin(name: &str) -> PathBuf {
+    if let Some(path) = std::env::var_os(format!("CARGO_BIN_EXE_{name}")) {
+        return PathBuf::from(path);
+    }
+    let exe = std::env::current_exe().expect("current exe");
+    for ancestor in exe.ancestors() {
+        if matches!(
+            ancestor.file_name().and_then(|n| n.to_str()),
+            Some("debug") | Some("release")
+        ) {
+            let bin = ancestor.join(format!("{}{}", name, std::env::consts::EXE_SUFFIX));
+            if bin.exists() {
+                return bin;
+            }
+        }
+    }
+    panic!("workspace binary `{name}` not found near {}", exe.display());
+}
+
 extern "C" {
     fn kill(pid: i32, sig: i32) -> i32;
 }
@@ -200,7 +223,7 @@ impl Daemon {
         std::fs::write(&allowlist, allowlist_yaml).expect("write allowlist");
         let ui_socket = scratch.path().join("notifier.sock");
         let ui = MockUi::new(ui_socket.clone());
-        let bin = assert_cmd::cargo::cargo_bin("vetterd");
+        let bin = workspace_bin("vetterd");
         let child = Command::new(bin)
             .env("VETTERD_SOCKET", &socket)
             .env("VETTER_AUDIT_LOG", &audit)
